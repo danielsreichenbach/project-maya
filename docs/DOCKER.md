@@ -38,8 +38,9 @@ compilers and keeps its cache in Docker's build cache on the machine that builds
 - **`MAYA_UPDATE_CHECK=0`**: the dashboard's self-update is a `git` fast-forward, which an image can't do. Build the
   next release instead.
 - **The AMD image only:** the ROCm libraries the engines load (their `ldd` closure) and the rocBLAS / hipBLASLt
-  kernel data for the architectures built, bundled in `/opt/rocm/lib` - the runtime is a plain Ubuntu 24.04, and the
-  host brings nothing but its `amdgpu` kernel driver and `/dev/kfd`.
+  kernel data for the architectures built, bundled in `/opt/rocm/lib` - the runtime is a plain Ubuntu 26.04, and the
+  host brings nothing but its `amdgpu` kernel driver and `/dev/kfd` - and `build/strata-device`, the GPU self-test
+  (see [Running it](#running-it)).
 
 **Text only:** the vision encoder (`maya-vision`) and the DFlash2 drafter are not built or fetched.
 
