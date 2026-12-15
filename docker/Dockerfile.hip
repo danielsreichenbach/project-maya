@@ -10,19 +10,19 @@
 #   - CMAKE_HIP_ARCHITECTURES from HIP_ARCHITECTURES (one code object per architecture) instead of the PC's own cards.
 # Text only: the vision encoder and the DFlash2 drafter are not built or fetched.
 #
-# The build stage is AMD's own ROCm container (the one Strata's HIP CI pins: rocm/dev-ubuntu-24.04:7.2.4-complete),
-# which carries the hip compiler, hipBLAS and the rocBLAS/Tensile kernel libraries. The runtime stage is a plain
-# Ubuntu with the ROCm libraries the engines load bundled in it (the ldd closure of the three engines, plus the
-# rocBLAS/hipBLASLt kernel data for the architectures asked for) - Strata's shape: the host brings only its amdgpu
-# kernel driver and /dev/kfd, no ROCm installation of its own.
+# The build stage is AMD's own ROCm container (rocm/dev-ubuntu-26.04:10.2.0-full), which carries the hip compiler,
+# hipBLAS and the rocBLAS/Tensile kernel libraries. The runtime stage is a plain Ubuntu with the ROCm libraries the
+# engines load bundled in it (the ldd closure of the three engines, plus the rocBLAS/hipBLASLt kernel data for the
+# architectures asked for) - Strata's shape: the host brings only its amdgpu kernel driver and /dev/kfd, no ROCm
+# installation of its own.
 #
-# rocWMMA: the WMMA-capable cards (gfx11, gfx12) include <rocwmma/rocwmma.hpp> in their kernels, and ROCm 7 no longer
-# ships the headers. If the container lacks them (or ships the incomplete Ubuntu librocwmma-dev tree, no internal/),
-# the build takes the header tree from AMD's ROCm/rocWMMA repository at the tag matching the ROCm version, as
-# docs/AMD_MAYA.md documents for a PC build.
+# rocWMMA: the WMMA-capable cards (gfx11, gfx12) include <rocwmma/rocwmma.hpp> in their kernels; the dev container
+# ships the header tree whole. If a container lacks them (or ships the incomplete Ubuntu librocwmma-dev tree, no
+# internal/), the build takes the header tree from AMD's ROCm/rocWMMA repository at the tag matching the ROCm version,
+# as docs/AMD_MAYA.md documents for a PC build.
 
-ARG ROCM_IMAGE=rocm/dev-ubuntu-24.04
-ARG ROCM_TAG=7.2.4-complete
+ARG ROCM_IMAGE=rocm/dev-ubuntu-26.04
+ARG ROCM_TAG=10.2.0-full
 ARG ROCWMMA_TAG=rocm-7.2.4
 
 FROM ${ROCM_IMAGE}:${ROCM_TAG} AS build
@@ -78,26 +78,34 @@ RUN --mount=type=cache,id=project-maya-hip-ccache,target=/root/.cache/ccache \
     ccache --show-stats
 # The libraries the engines load from ROCm, and the kernel data for the architectures asked for: the runtime image is
 # a plain Ubuntu with these bundled, not AMD's whole container (Strata's shape - the ldd closure is the contract: what
-# the engines load is what ships). The kernel-data files are named per architecture (Kernels.so-NNN-gfxXXXX.hsaco,
-# TensileLibrary_*_gfxXXXX.{dat,co}): the architectures asked for, plus the generic fallbacks (where a library ships
-# them - rocBLAS does, hipBLASLt need not) a GEMM shape no tuned table covers. /out/rocm-link.txt records the name of
-# the versioned directory /opt/rocm resolves to here (the container points it there through /etc/alternatives, so the
-# whole chain has to be followed), so the runtime stage can make the versioned path the build tree left in two
-# engines' runpath valid again.
+# the engines load is what ships). ROCm's kernel data is laid out per library: rocBLAS keeps its Tensile files flat in
+# lib/rocblas/library (named per architecture: Kernels.so-NNN-gfxXXXX.hsaco, TensileLibrary_*_gfxXXXX.*), hipBLASLt's
+# lib/hipblaslt/library holds one directory per architecture (ROCm 10; older releases kept it flat too), and some
+# libraries ship generic, architecture-less fallbacks a GEMM shape no tuned table covers (the per-architecture
+# fallbacks carry the architecture in their name and come along with it). Only the architectures asked for ship.
+# /out/rocm-link.txt records the versioned directory name when /opt/rocm is a symlink here (the ROCm 7 images point
+# it at /opt/rocm-X.Y.Z through /etc/alternatives), so the runtime stage can make the build tree's runpath valid
+# again; ROCm 10's /opt/rocm is a real directory and the file stays empty.
 RUN mkdir -p /out/rocm/lib/rocblas/library /out/rocm/lib/hipblaslt/library \
     && for e in maya maya-ds4 maya-mm3; do ldd "/build/$e"; done | awk '/=> \//{print $3}' | sort -u \
        | grep '^/opt/rocm' \
        | while read -r lib; do cp -L "$lib" "/out/rocm/lib/$(basename "$lib")" || exit 1; done \
     && for a in $(echo "$HIP_ARCHITECTURES" | tr ';' ' '); do \
-         cp -L /opt/rocm/lib/rocblas/library/*"$a"* /out/rocm/lib/rocblas/library/ \
-           && cp -L /opt/rocm/lib/hipblaslt/library/*"$a"* /out/rocm/lib/hipblaslt/library/; \
-       done \
-    && for d in rocblas hipblaslt; do \
-         if ls /opt/rocm/lib/$d/library/*fallback* >/dev/null 2>&1; then \
-           cp -L /opt/rocm/lib/$d/library/*fallback* "/out/rocm/lib/$d/library/"; \
+         cp -L /opt/rocm/lib/rocblas/library/*"$a"* /out/rocm/lib/rocblas/library/ || exit 1; \
+         if [ -d "/opt/rocm/lib/hipblaslt/library/$a" ]; then \
+           cp -rL "/opt/rocm/lib/hipblaslt/library/$a" /out/rocm/lib/hipblaslt/library/ || exit 1; \
+         else \
+           cp -L /opt/rocm/lib/hipblaslt/library/*"$a"* /out/rocm/lib/hipblaslt/library/ || exit 1; \
          fi; \
        done \
-    && { readlink -f /opt/rocm 2>/dev/null | xargs -r basename > /out/rocm-link.txt || true; }
+    && for d in rocblas hipblaslt; do \
+         for f in /opt/rocm/lib/$d/library/*fallback*; do \
+           [ -e "$f" ] || continue; \
+           case "$(basename "$f")" in *gfx*) continue;; esac; \
+           cp -L "$f" "/out/rocm/lib/$d/library/" || exit 1; \
+         done; \
+       done \
+    && { if [ -L /opt/rocm ]; then readlink -f /opt/rocm 2>/dev/null | xargs -r basename; fi; } > /out/rocm-link.txt
 # The CPU settings and the HIP architectures the tree was configured with, read from CMakeCache.txt (the counterpart
 # of the CUDA image's cuda-architectures.txt, for a build script's checks)
 RUN mkdir -p /out/bin && for t in maya maya-ds4 maya-mm3 strata-device; do cp "/build/$t" "/out/bin/$t" || exit 1; done \
@@ -105,22 +113,22 @@ RUN mkdir -p /out/bin && for t in maya maya-ds4 maya-mm3 strata-device; do cp "/
          /build/CMakeCache.txt > /out/cpu-flags.txt \
     && sed -n 's/^CMAKE_HIP_ARCHITECTURES:[A-Z]*=//p' /build/CMakeCache.txt > /out/hip-architectures.txt
 
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 # MAYA_UPDATE_CHECK=0: the dashboard's self-update is a git fast-forward, which an image can't do
 ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 LANG=C.UTF-8 \
     MAYA_UPDATE_CHECK=0
-# The system libraries the engines' closure needs beyond the base image (the ROCm libraries themselves come bundled
-# below): what the closure's non-ROCm entries are - libdrm, libdrm_amdgpu, libelf, libnuma, libz, libzstd, libstdc++ -
-# under Ubuntu 24.04's package names. The host brings only its amdgpu kernel driver and /dev/kfd, no ROCm of its own.
+# The system libraries the engines' closure needs beyond the base image (the ROCm libraries themselves, including
+# ROCm 10's own copies of libdrm, libelf, libnuma, zlib and zstd, come bundled below): just libstdc++, which the
+# engines' C++ runtime needs. The host brings only its amdgpu kernel driver and /dev/kfd, no ROCm of its own.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates python3 python3-venv \
-        libdrm2 libdrm-amdgpu1 libelf1t64 libnuma1 libstdc++6 libzstd1 zlib1g \
+        ca-certificates python3 python3-venv libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 # The ROCm libraries the engines load (the build stage's ldd closure of the three engines) and the rocBLAS /
 # hipBLASLt kernel data for the architectures built, in the layout a ROCm installation has them in. The ld.so.conf
 # entry makes /opt/rocm/lib the search path (the CUDA image needs none: its libraries come from the base image and the
-# host driver); the symlink named as the build stage's /opt/rocm links to makes the runpath maya-ds4 and maya-mm3
-# carry valid again - the loader skips a runpath entry it can't find, so this is belt and braces, not a requirement.
+# host driver); the symlink named after the directory the build stage's /opt/rocm points at - when it is a symlink:
+# ROCm 7's installs are, ROCm 10's is a real directory - makes the runpath maya-ds4 and maya-mm3 carry valid again
+# (the loader skips a runpath entry it can't find, so this is belt and braces, not a requirement).
 COPY --from=build /out/rocm/lib/ /opt/rocm/lib/
 COPY --from=build /out/rocm-link.txt /tmp/rocm-link.txt
 RUN echo "/opt/rocm/lib" > /etc/ld.so.conf.d/rocm.conf \

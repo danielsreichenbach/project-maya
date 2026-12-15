@@ -3,7 +3,7 @@
 # details. Run it from a checkout of this repository:
 #
 #   docker/build.sh                              # the release VERSION names (tag vX.Y.Z), CUDA 13
-#   docker/build.sh --backend hip                # the AMD image: ROCm 7.2.4, the validated HIP architectures
+#   docker/build.sh --backend hip                # the AMD image: ROCm 10.2.0, the validated HIP architectures
 #   docker/build.sh --backend hip --archs gfx1201  # ... for one card family (RX 9070 / R9700): smaller, faster
 #   docker/build.sh --ref v1.1.51                # another release (any tag or commit of this repository)
 #   docker/build.sh --cuda 12                    # CUDA 12: adds Volta (sm_70)
@@ -13,7 +13,7 @@
 #
 # Options:
 #   --backend cuda|hip   which image: the CUDA one (docker/Dockerfile, the default) or the AMD HIP one
-#                        (docker/Dockerfile.hip, ROCm 7.2.4)
+#                        (docker/Dockerfile.hip, ROCm 10.2.0)
 #   --ref REF            what to build (default: tag v<VERSION>, else HEAD); built from `git archive REF`, so local
 #                        changes and untracked files never reach the image
 #   --cuda 13|12         (cuda) the CUDA base (default 13). 13: CUDA 13.0, archs 75;80;86;89;120, driver 580 or
@@ -79,8 +79,8 @@ case "$BACKEND" in
     [[ "$ARCHS" =~ ^[0-9]+(;[0-9]+)*$ ]] || die "--archs takes numbers separated by ';', e.g. \"86;89\", not '$ARCHS'"
     ;;
   hip)
-    # docker/Dockerfile.hip pins ROCm 7.2.4; the default architectures are cmake/hip_backend.cmake's validated ones
-    [[ "$CUDA_GIVEN" == 0 ]] || die "--cuda is the CUDA backend's; the HIP image builds on ROCm 7.2.4"
+    # docker/Dockerfile.hip pins ROCm 10.2.0; the default architectures are cmake/hip_backend.cmake's validated ones
+    [[ "$CUDA_GIVEN" == 0 ]] || die "--cuda is the CUDA backend's; the HIP image builds on ROCm 10.2.0"
     default_archs="gfx1100;gfx1201;gfx1151"
     [[ "$ARCHS" =~ ^gfx[0-9a-z]+(;gfx[0-9a-z]+)*$ ]] || die "--archs takes gfx names separated by ';', e.g. \"gfx1100;gfx1201\", not '$ARCHS'"
     ;;
@@ -237,7 +237,7 @@ git -C "$root" archive "$commit" | tar -x -C "$work"
 if [[ "$BACKEND" == hip ]]; then
   dockerfile="$root/docker/Dockerfile.hip"
   build_args=(--build-arg "HIP_ARCHITECTURES=$ARCHS" --build-arg "LLAMA_CPP_COMMIT=$llama")
-  backend_desc="HIP ROCm 7.2.4, archs $ARCHS"
+  backend_desc="HIP ROCm 10.2.0, archs $ARCHS"
 else
   dockerfile="$root/docker/Dockerfile"
   build_args=(--build-arg "CUDA_VERSION=$CUDA_VERSION" --build-arg "CUDA_ARCHITECTURES=$ARCHS" --build-arg "LLAMA_CPP_COMMIT=$llama")

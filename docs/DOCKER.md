@@ -92,18 +92,19 @@ The default is those three; `--archs` takes any list `cmake/hip_backend.cmake` a
 `gfx1101` / `gfx1200`, RDNA2's `gfx1030` family and the wave64 CDNA targets (`gfx906` through `gfx950`, the MI
 cards) build too, in the state docs/AMD_MAYA.md describes for each.
 
-**The build stage** is AMD's own container, `rocm/dev-ubuntu-24.04:7.2.4-complete`: the hip compiler, hipBLAS,
-hipBLASLt and the rocBLAS/Tensile kernel libraries. It settles two things a PC build has to work around
-(docs/AMD_MAYA.md): the rocWMMA headers the WMMA-capable cards' kernels include - ROCm 7 ships none on a PC, the
-container has them, and the recipe falls back to ROCm/rocWMMA's header tree at the matching tag when it doesn't -
-and the ROCm runtime libraries.
+**The build stage** is AMD's own container, `rocm/dev-ubuntu-26.04:10.2.0-full`: the hip compiler, hipBLAS,
+hipBLASLt and the rocBLAS/Tensile kernel libraries, on Ubuntu 26.04. It settles two things a PC build has to work
+around (docs/AMD_MAYA.md): the rocWMMA headers the WMMA-capable cards' kernels include - the container has them
+whole, and the recipe falls back to ROCm/rocWMMA's header tree at the matching tag when a container doesn't - and
+the ROCm runtime libraries.
 
-**The runtime stage** is a plain Ubuntu 24.04 with those libraries bundled: the engines' `ldd` closure (~1.2 GB,
-rocsolver included, with libamd_comgr, hipBLAS, hipBLASLt, rocBLAS and the HSA runtime) plus the rocBLAS / hipBLASLt
-kernel data for the architectures built - those files are named per architecture (`Kernels.so-NNN-gfx1201.hsaco`,
-`TensileLibrary_*_gfx1201.dat`), so only the architectures built ship, with the small generic fallbacks. The engines
-find the libraries through `/etc/ld.so.conf.d` and the runpath the build left in two of them; nothing is patched and
-no `LD_LIBRARY_PATH` is set.
+**The runtime stage** is a plain Ubuntu 26.04 with those libraries bundled: the engines' `ldd` closure (~470 MB,
+with libamd_comgr, hipBLAS, hipBLASLt, rocBLAS, rocSOLVER, the HSA runtime and ROCm's own copies of libdrm, libelf,
+libnuma, zlib and zstd) plus the rocBLAS / hipBLASLt kernel data for the architectures built - rocBLAS's files are
+named per architecture (`Kernels.so-NNN-gfx1201.hsaco`, `TensileLibrary_*_gfx1201.*`), hipBLASLt's sit in a
+directory per architecture (`hipblaslt/library/gfx1201/`), so only the architectures built ship, with the small
+generic fallbacks. The engines find the libraries through `/etc/ld.so.conf.d/rocm.conf`; nothing is patched and no
+`LD_LIBRARY_PATH` is set.
 
 The host brings only its `amdgpu` kernel driver (in the Linux kernel) and the device files: **no ROCm installation
 on the host**, and the image's ROCm never meets the host's.
@@ -172,7 +173,9 @@ docker run --rm --device /dev/kfd --device /dev/dri \
     --host 0.0.0.0 --port 8080
 ```
 
-On SELinux systems (Fedora, RHEL) that still refuse the device files, add `--security-opt label=disable`.
+On SELinux hosts (Fedora, RHEL) add `--security-opt label=disable` to the AMD run command: the default container
+policy denies mapping `/dev/kfd` (ROCm's doorbell), and the engine then stops with `Memory critical error by agent
+node-0 ... Reason: Memory in use`. Ubuntu hosts without SELinux need nothing.
 
 To check that the card is seen before serving with a model, run the image's GPU self-test - it reports the card, the
 architectures the engines were built for, and exercises a VRAM arena and a kernel:
