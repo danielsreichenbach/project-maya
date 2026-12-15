@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 #
 # A Linux image of Project Maya for AMD cards: the engines compiled for a list of HIP architectures (gfx1100 = RX 7000,
-# gfx1201 = RX 9070 / Radeon AI PRO R9700, gfx1151 = Strix Halo, ...), the server and the pack builders, and the Python
-# packages setup.py installs. docker/Dockerfile is the CUDA counterpart; this is the AMD path docs/DOCKER.md documents,
+# gfx1201 = RX 9070 / Radeon AI PRO R9700, gfx1151 = Strix Halo, ...), the server and the pack builders, the GPU
+# self-test (strata-device --selftest), and the Python packages setup.py installs. docker/Dockerfile is the CUDA
+# counterpart; this is the AMD path docs/DOCKER.md documents,
 # built the way maya.py's setup compiles its HIP build (--backend hip), with two
 # differences:
 #   - MAYA_PORTABLE=ON: ggml's CPU code for an AVX2 baseline instead of the build machine's own CPU (as the CUDA image);
@@ -73,7 +74,7 @@ RUN cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 RUN --mount=type=cache,id=project-maya-hip-ccache,target=/root/.cache/ccache \
     ccache --zero-stats >/dev/null; \
     jobs="${JOBS:-$(( $(nproc) / 2 ))}"; [ "$jobs" -ge 1 ] || jobs=1; \
-    for t in maya maya-ds4 maya-mm3; do cmake --build /build --target "$t" -j "$jobs" || exit 1; done; \
+    for t in maya maya-ds4 maya-mm3 strata-device; do cmake --build /build --target "$t" -j "$jobs" || exit 1; done; \
     ccache --show-stats
 # The libraries the engines load from ROCm, and the kernel data for the architectures asked for: the runtime image is
 # a plain Ubuntu with these bundled, not AMD's whole container (Strata's shape - the ldd closure is the contract: what
@@ -99,7 +100,7 @@ RUN mkdir -p /out/rocm/lib/rocblas/library /out/rocm/lib/hipblaslt/library \
     && { readlink -f /opt/rocm 2>/dev/null | xargs -r basename > /out/rocm-link.txt || true; }
 # The CPU settings and the HIP architectures the tree was configured with, read from CMakeCache.txt (the counterpart
 # of the CUDA image's cuda-architectures.txt, for a build script's checks)
-RUN mkdir -p /out/bin && for t in maya maya-ds4 maya-mm3; do cp "/build/$t" "/out/bin/$t" || exit 1; done \
+RUN mkdir -p /out/bin && for t in maya maya-ds4 maya-mm3 strata-device; do cp "/build/$t" "/out/bin/$t" || exit 1; done \
     && grep -E '^(MAYA_PORTABLE|GGML_NATIVE|GGML_AVX[A-Z0-9_]*|GGML_FMA|GGML_F16C|GGML_BMI2|GGML_AMX_[A-Z0-9_]*):' \
          /build/CMakeCache.txt > /out/cpu-flags.txt \
     && sed -n 's/^CMAKE_HIP_ARCHITECTURES:[A-Z]*=//p' /build/CMakeCache.txt > /out/hip-architectures.txt
@@ -152,7 +153,8 @@ RUN python3 -m venv /opt/maya/.venv \
     && /opt/maya/.venv/bin/pip install --no-cache-dir --upgrade pip \
     && /opt/maya/.venv/bin/pip install --no-cache-dir -r /opt/maya/image/py-packages.txt \
     && /opt/maya/.venv/bin/pip freeze > /opt/maya/image/pip-freeze.txt
-# the engines where maya.py's setup puts them: build/maya, build/maya-ds4, build/maya-mm3
+# the engines where maya.py's setup puts them: build/maya, build/maya-ds4, build/maya-mm3; strata-device next to
+# them is the GPU self-test (it reports the card and, with --selftest, exercises a VRAM arena and a kernel)
 COPY --from=build /out/bin/ /opt/maya/build/
 COPY --from=build /out/cpu-flags.txt /out/hip-architectures.txt /opt/maya/image/
 

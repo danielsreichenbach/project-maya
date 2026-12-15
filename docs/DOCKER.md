@@ -174,6 +174,15 @@ docker run --rm --device /dev/kfd --device /dev/dri \
 
 On SELinux systems (Fedora, RHEL) that still refuse the device files, add `--security-opt label=disable`.
 
+To check that the card is seen before serving with a model, run the image's GPU self-test - it reports the card, the
+architectures the engines were built for, and exercises a VRAM arena and a kernel:
+
+```bash
+docker run --rm --device /dev/kfd --device /dev/dri \
+  --group-add video --group-add "$(getent group render | cut -d: -f3)" \
+  project-maya:1.1.54-hip-gfx1201 /opt/maya/build/strata-device --selftest
+```
+
 For `./maya.sh` to set up inside the container, an image would need the CUDA toolkit and `g++` (NVIDIA's devel image
 instead of the runtime one) and a place outside `/opt/maya` for the configs. It would also have to write
 `build/MAYA-BUILD.json`, so the setup finds the compiled engines and doesn't compile them again. That would be the next
